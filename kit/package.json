@@ -1,7 +1,7 @@
 {
-  "name": "animation-skills-kit",
+  "name": "stylemotion_ai-kit",
   "private": true,
-  "description": "Node packages the animation skills render with. Installed by kit/setup.sh.",
+  "description": "Node packages used by stylemotion_ai skills. Installed by kit/setup.sh.",
   "dependencies": {
     "@fontsource/montserrat": "5.1.0",
     "playwright": "1.49.1",

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Links every skill in skills/ into ~/.claude/skills/ (so /graph, /map-route ... show up in Claude Code)
-# and runs the one-time kit setup. Re-run it after a git pull to pick up new skills.
+# stylemotion_ai installer: links every skill in skills/ into ~/.claude/skills/
+# (so /harvest-ps1, /boxtale, /toon-ink, /graph ... are available directly) and runs kit/setup.sh.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEST="${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}"

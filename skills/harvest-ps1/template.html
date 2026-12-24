@@ -1,0 +1,1169 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:'Pixelify Sans';font-weight:700;src:url(fonts/PixelifySans-700-normal.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-weight:500;src:url(fonts/jetbrains-mono-latin-500-normal.woff2) format('woff2')}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#000}
+#root{position:relative;width:1080px;height:1920px;overflow:hidden;background:#000}
+#c{position:absolute;left:0;top:0;width:1080px;height:1920px;display:block;image-rendering:pixelated;image-rendering:crisp-edges}
+#hud{position:absolute;inset:0;pointer-events:none}
+
+/* Classic 1999 PS1 top-right parchment clock & calendar HUD (crisp monospace numerals matching 1999 PS1!) */
+#clockBox{
+  position:absolute;right:96px;top:244px;width:386px;padding:15px 22px 13px 18px;
+  background:linear-gradient(180deg,#fbf0cf 0%,#ecd5a3 100%);
+  border:6px solid #593b21;
+  box-shadow:inset 0 0 0 4px #fff8e2, inset -4px -4px 0 4px #c7a46c, 0 8px 0 rgba(0,0,0,.44);
+  font-family:'JetBrains Mono',monospace;color:#2b1b0e;
+}
+#clockRow1,#clockRow2{display:flex;align-items:center;justify-content:space-between;line-height:1.12}
+#clockRow1{font:700 37px/1.1 'JetBrains Mono',monospace;margin-bottom:5px;letter-spacing:-.02em}
+#clockRow2{font:700 41px/1.05 'JetBrains Mono',monospace;letter-spacing:.02em}
+#weatherCanvas{
+  width:48px;height:48px;display:block;image-rendering:pixelated;
+  border:4px solid #593b21;box-shadow:inset 0 0 0 2px #fff6d9;
+}
+
+/* Classic PS1 beveled parchment RPG dialogue box inside bottom safe area */
+#dlgWrap{
+  position:absolute;left:96px;right:96px;top:1244px;
+}
+#speakerTab{
+  display:inline-block;padding:8px 26px 6px;margin-left:18px;margin-bottom:-6px;position:relative;z-index:2;
+  background:linear-gradient(180deg,#d89d54,#b87834);
+  border:5px solid #4d2f18;border-bottom:none;
+  box-shadow:inset 0 3px 0 #f4c885;
+  font:700 32px/1 'Pixelify Sans',monospace;color:#fff8e6;
+  text-shadow:2px 2px 0 #4d2f18;letter-spacing:.03em;
+}
+#dlgBox{
+  position:relative;min-height:178px;padding:24px 34px 28px;
+  background:linear-gradient(180deg,#fcf3d8 0%,#efdcb0 100%);
+  border:6px solid #4d2f18;
+  box-shadow:inset 0 0 0 5px #fff9e6, inset -5px -5px 0 5px #c9a770, 0 10px 0 rgba(0,0,0,.48);
+  font:700 38px/1.28 'Pixelify Sans',monospace;color:#2e1d0f;
+}
+#dlgArrow{
+  position:absolute;right:24px;bottom:14px;font:700 28px/1 'Pixelify Sans',monospace;color:#b83828;
+}
+
+/* Authentic 1999 PS1 stepped iris / fade scene transition layer */
+#ps1Trans{
+  position:absolute;inset:0;pointer-events:none;z-index:20;
+  background:#000;opacity:0;
+}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DURATION__" data-fps="30" data-width="1080" data-height="1920">
+<canvas id="c" width="360" height="640"></canvas>
+<div id="hud">
+  <div id="clockBox">
+    <div id="clockRow1"><canvas id="weatherCanvas" width="16" height="16"></canvas><span id="dateTxt">16 Wed</span></div>
+    <div id="clockRow2"><span id="ampmTxt">AM</span><span id="timeTxt">9:10</span></div>
+  </div>
+  <div id="dlgWrap">
+    <div id="speakerTab">Farmer</div>
+    <div id="dlgBox"><span id="dlgTxt"></span><span id="dlgArrow">▼</span></div>
+  </div>
+</div>
+<div id="ps1Trans"></div>
+<script type="module">
+import * as THREE from "three";
+
+const SPEC = __SPEC__;
+
+// ##################################################################################################
+// #  STYLE KIT: /harvest-ps1 v2 — Authentic 1999 PS1 Cozy Farm & Village Engine                    #
+// #  - 360x640 internal WebGL scaled 3x pixelated + PS1 vertex snapping + 4x4 Bayer 15-bit dither  #
+// #  - True PS1 Gouraud shading (gouraud()) for soft rounded clay-chibi characters & animals       #
+// #  - Mandatory Layered Outdoor Sky Dome + Drifting Clouds + Distant Mountain Horizon             #
+// #  - Living 2-beat stepped Walk/Idle/Talk character animations + PS1 Iris/Fade transitions       #
+// ##################################################################################################
+const RW = 360, RH = 640, TAU = Math.PI * 2, D2R = Math.PI / 180;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const smooth = (a, b, x) => { const k = clamp((x - a) / (b - a)); return k * k * (3 - 2 * k); };
+const onStep = (t, fps = SPEC.step_fps) => fps > 0 ? Math.floor(t * fps) / fps : t;
+const rng = (seed) => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1); renderer.setSize(RW, RH, false);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, RW / RH, 0.2, 160);
+
+function isoCam({ target = [0, 0.6, 0], az = 40, pitch = 38, dist = 19.0 } = {}) {
+  const a = az * D2R, p = pitch * D2R;
+  camera.position.set(
+    target[0] + dist * Math.cos(p) * Math.sin(a),
+    target[1] + dist * Math.sin(p),
+    target[2] + dist * Math.cos(p) * Math.cos(a)
+  );
+  camera.lookAt(target[0], target[1], target[2]);
+  camera.updateMatrixWorld();
+}
+
+// ------------------------------------------------------------ Authentic 1999 PS1 Shader Patch
+// Subtle vertex snapping + 4x4 Bayer 15-bit RGB555 color dithering
+const SNX = (RW * 0.80).toFixed(1), SNY = (RH * 0.80).toFixed(1);
+function ps1(m) {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      if (gl_Position.w > 0.0) { vec2 sn = vec2(${SNX}, ${SNY});
+        gl_Position.xy = floor(gl_Position.xy / gl_Position.w * sn + 0.5) / sn * gl_Position.w; }`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
+      { const float BY[16] = float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+        ivec2 q = ivec2(mod(gl_FragCoord.xy, 4.0));
+        float th = (BY[q.x + q.y * 4] + 0.5) / 16.0 - 0.5;
+        gl_FragColor.rgb = clamp(floor(gl_FragColor.rgb * 31.0 + th + 0.5) / 31.0, 0.0, 1.0); }`);
+  };
+  m.customProgramCacheKey = () => 'ps1_hm99_v3';
+  return m;
+}
+// Use lam() for crisp architecture/wood/stone; use gouraud() for smooth soft-shaded PS1 clay-chibi characters & animals!
+const lam = (o) => ps1(new THREE.MeshLambertMaterial(Object.assign({ flatShading: true }, o)));
+const gouraud = (o) => ps1(new THREE.MeshLambertMaterial(Object.assign({ flatShading: false }, o)));
+const basic = (o) => ps1(new THREE.MeshBasicMaterial(o));
+
+// ------------------------------------------------------------ 16-128px NearestFilter Procedural Pixel Textures
+function pxTex(w, h, draw, repeat = [1, 1], clampEdge = false) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+  draw(g, w, h);
+  const t = new THREE.CanvasTexture(cv);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+  t.wrapS = t.wrapT = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  t.repeat.set(repeat[0], repeat[1]);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const rgbOf = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+const col = (h, k = 1) => { const [r, g, b] = rgbOf(h); return `rgb(${clamp(r * k, 0, 255) | 0},${clamp(g * k, 0, 255) | 0},${clamp(b * k, 0, 255) | 0})`; };
+const px = (g, x, y, c, w = 1, h = 1) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+
+function fillNoise(g, w, h, baseHex, jitter, seed = 1) {
+  const r = rng(seed);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px(g, x, y, col(baseHex, 1 + (r() * 2 - 1) * jitter));
+}
+
+// ------------------------------------------------------------ MANDATORY OUTDOOR SKY PANORAMA + HORIZON RULE
+// NEVER leave a flat solid sky when outdoor sky is visible!
+// Calibrated 256x96 PS1 Sky Panorama Cylinder: maps cleanly to low-angle (18°-28°) outdoor cameras
+// with dithered multi-band gradient + drifting pixel clouds + sun/crescent moon + stars + distant mountain hills!
+function makePS1Sky(mode = 'day') {
+  const grp = new THREE.Group();
+  const palettes = {
+    day:    ['#2b78d4', '#4d9ce8', '#7ec0f5', '#b5dffb', '#e4f4de'],
+    sunset: ['#4d3166', '#9e455c', '#df7045', '#f5a552', '#ffe08a'],
+    rain:   ['#455566', '#5c7084', '#788da1', '#95a8b8', '#b0bfc9'],
+    night:  ['#090e21', '#111a38', '#1b2952', '#263a69', '#354c7a'],
+  };
+  const pal = palettes[mode] || palettes.day;
+  scene.background = new THREE.Color(pal[0]);
+
+  const skyTex = pxTex(256, 96, (g, w, h) => {
+    const r = rng(mode === 'night' ? 901 : mode === 'sunset' ? 902 : 903);
+    // Crisp 4x4 ordered-dithered sky gradient bands
+    for (let y = 0; y < h; y++) {
+      const u = clamp(y / (h * 0.72), 0, 0.999) * (pal.length - 1);
+      const i0 = Math.floor(u), f = u - i0;
+      for (let x = 0; x < w; x++) {
+        const d = ((x + y * 2) % 4) / 4;
+        px(g, x, y, pal[Math.min(pal.length - 1, f > d ? i0 + 1 : i0)]);
+      }
+    }
+    if (mode === 'night') {
+      // Bright twinkling pixel stars + glowing crescent moon positioned right in the visible upper sky band!
+      for (let i = 0; i < 85; i++) {
+        const sx = (r() * w) | 0, sy = 8 + ((r() * 48) | 0);
+        px(g, sx, sy, r() > 0.35 ? '#fff7cc' : '#a8ceff', r() > 0.85 ? 2 : 1, 1);
+      }
+      // Repeat glowing crescent moons evenly around panorama so every camera azimuth sees the moon!
+      [64, 192].forEach((mx) => {
+        const my = 36;
+        for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) {
+          if (dx * dx + dy * dy <= 44 && (dx - 3) * (dx - 3) + (dy + 1) * (dy + 1) > 30)
+            px(g, mx + dx, my + dy, '#fff29e');
+        }
+      });
+    } else if (mode === 'sunset') {
+      // Glowing golden-hour sun discs + warm horizontal twilight cloud glow!
+      [78, 206].forEach((sx) => {
+        const sy = 50;
+        for (let dy = -8; dy <= 8; dy++) for (let dx = -8; dx <= 8; dx++) {
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= 28) px(g, sx + dx, sy + dy, '#fff6bd');
+          else if (d2 <= 58 && ((dx + dy) & 1) === 0) px(g, sx + dx, sy + dy, '#ffd275');
+        }
+      });
+    }
+    // Layered 3-tone puffy PS1 cumulus clouds floating across the visible upper sky (y = 26..56)!
+    const cloudCol = mode === 'night' ? '#2c4170' : mode === 'sunset' ? '#ffbe7a' : mode === 'rain' ? '#6a7c8f' : '#ffffff';
+    const cloudHi  = mode === 'night' ? '#3d568c' : mode === 'sunset' ? '#ffe6a8' : mode === 'rain' ? '#8c9eb0' : '#f2faff';
+    const cloudSh  = mode === 'night' ? '#1c2b4f' : mode === 'sunset' ? '#c96649' : mode === 'rain' ? '#4f6073' : '#b8d6f0';
+    for (let c = 0; c < 12; c++) {
+      const cx = (c * 22 + 5) % (w - 20), cy = 28 + (c % 3) * 9, cw = 16 + (c % 4) * 5;
+      px(g, cx, cy + 4, cloudSh, cw, 3);
+      px(g, cx + 2, cy + 1, cloudCol, cw - 4, 4);
+      px(g, cx + 5, cy - 2, cloudHi, Math.max(6, cw - 10), 4);
+      px(g, cx + 8, cy - 4, cloudHi, Math.max(4, cw - 15), 2);
+    }
+    // Distant rolling mountain ridges & pastoral Mother's Hill treeline along lower band (y = 60..96)!
+    const mFar  = mode === 'night' ? '#172642' : mode === 'sunset' ? '#70435c' : mode === 'rain' ? '#495c63' : '#5b8f8c';
+    const mNear = mode === 'night' ? '#1a302d' : mode === 'sunset' ? '#573f36' : mode === 'rain' ? '#3d5c46' : '#458c42';
+    for (let x = 0; x < w; x++) {
+      const a = (x / w) * TAU * 2;
+      const hFar  = Math.round(64 - Math.sin(a * 1.5) * 7 - Math.cos(a * 3.0) * 4);
+      const hNear = Math.round(72 - Math.sin(a * 2.5 + 1.1) * 5 - Math.cos(a * 5.0) * 2.5);
+      px(g, x, hFar, mFar, 1, h - hFar);
+      px(g, x, hNear, mNear, 1, h - hNear);
+    }
+  }, [2, 1]);
+
+  const cylSky = new THREE.Mesh(
+    new THREE.CylinderGeometry(44, 44, 28, 28, 1, true),
+    basic({ map: skyTex, side: THREE.BackSide, fog: false })
+  );
+  cylSky.position.y = 1.2;
+  grp.add(cylSky);
+  scene.add(grp);
+  return { grp, skyTex };
+}
+
+// ------------------------------------------------------------ Authentic 1999 PS1 Stepped Iris / Fade Transition
+const transEl = document.getElementById('ps1Trans');
+function updateTransition(t, dur = 4.8, style = SPEC.transition || 'iris') {
+  if (style === 'none') { transEl.style.opacity = '0'; return; }
+  const ts = onStep(t, 12);
+  const fadeIn = smooth(0.0, 0.38, ts);
+  const fadeOut = 1 - smooth(dur - 0.38, dur, ts);
+  const open = Math.min(fadeIn, fadeOut);
+  if (open >= 0.99) { transEl.style.opacity = '0'; transEl.style.background = '#000'; return; }
+  transEl.style.opacity = '1';
+  if (style === 'iris') {
+    const r = Math.round(open * 135);
+    transEl.style.background = `radial-gradient(circle at 50% 45%, transparent ${r}%, #000 ${r + 2}%)`;
+  } else {
+    transEl.style.background = '#000';
+    transEl.style.opacity = String((1 - open).toFixed(2));
+  }
+}
+
+// Draw crisp 16x16 pixel-art weather badge in HUD
+function drawWeatherBadge(weather) {
+  const cv = document.getElementById('weatherCanvas');
+  const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+  if (weather === 'rain') {
+    px(g, 0, 0, '#5a7899', 16, 16);
+    px(g, 3, 3, '#c8d9eb', 10, 5); px(g, 5, 2, '#e4effa', 6, 4); px(g, 2, 5, '#9ab2cc', 12, 3);
+    px(g, 4, 10, '#8ce0ff', 1, 3); px(g, 8, 11, '#8ce0ff', 1, 3); px(g, 11, 10, '#8ce0ff', 1, 3);
+  } else if (weather === 'night') {
+    px(g, 0, 0, '#243266', 16, 16);
+    px(g, 5, 3, '#ffe76b', 6, 10); px(g, 3, 5, '#ffe76b', 10, 6);
+    px(g, 7, 4, '#243266', 6, 7); px(g, 12, 3, '#fff7cc', 1, 1); px(g, 3, 12, '#fff7cc', 1, 1);
+  } else {
+    px(g, 0, 0, '#6bc7eb', 16, 10); px(g, 0, 10, '#53b832', 16, 6);
+    px(g, 5, 3, '#ffd93b', 6, 6); px(g, 6, 2, '#fff078', 4, 8); px(g, 4, 4, '#fff078', 8, 4);
+    px(g, 2, 11, '#7de048', 3, 2); px(g, 9, 12, '#7de048', 4, 2); px(g, 13, 11, '#ff78b8', 2, 2);
+  }
+}
+
+const T = {};
+// Painterly mottled PS1 farm grass (fine soft moss/clover dapple — NEVER giant checkerboard blocks!)
+T.grass = pxTex(64, 64, (g, w, h) => {
+  const r = rng(11);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const wave = Math.sin(x * 0.22) * Math.cos(y * 0.22) * 0.08;
+    px(g, x, y, col(0x4cb82c, 0.94 + wave + (r() * 2 - 1) * 0.09));
+  }
+  for (let i = 0; i < 120; i++) {
+    const x = r() * 62 | 0, y = r() * 62 | 0;
+    px(g, x, y, col(r() > 0.45 ? 0x6cd442 : 0x379421), 2, 1);
+    if (r() > 0.7) px(g, x + 1, y - 1, col(0x84e352), 1, 1);
+  }
+}, [10, 10]);
+
+// Feathered organic farm clearing (sandy dirt center fading naturally into lush green grass!)
+T.farmGround = pxTex(128, 128, (g, w, h) => {
+  const r = rng(19);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const nx = (x - 64) / 56, ny = (y - 68) / 56;
+      const dist = Math.hypot(nx * 0.92, ny * 0.95) + Math.sin(x * 0.14) * 0.06 + Math.cos(y * 0.16) * 0.06;
+      const topGrass = (y < 28 + Math.sin(x * 0.11) * 8 + (x < 48 ? 14 : 0));
+      const isGrass = topGrass || dist > 0.86 + (r() - 0.5) * 0.12;
+      const isEdge = !isGrass && (dist > 0.78 || y < 34 + Math.sin(x * 0.11) * 8);
+      if (isGrass) {
+        const c = r() > 0.82 ? 0x6bd43d : r() > 0.18 ? 0x4ab32a : 0x368f20;
+        px(g, x, y, col(c, 0.94 + r() * 0.12));
+      } else if (isEdge) {
+        const c = r() > 0.5 ? 0x8ea84d : 0xb5a665;
+        px(g, x, y, col(c, 0.94 + r() * 0.12));
+      } else {
+        const c = r() > 0.85 ? 0xdcc891 : r() > 0.15 ? 0xcab478 : 0xb09860;
+        px(g, x, y, col(c, 0.94 + r() * 0.12));
+      }
+    }
+  }
+}, [1, 1], true);
+
+T.dirt = pxTex(64, 64, (g, w, h) => {
+  fillNoise(g, w, h, 0xc4ae72, 0.09, 21);
+  const r = rng(22);
+  for (let i = 0; i < 95; i++) px(g, r() * 62 | 0, r() * 62 | 0, col(r() > 0.5 ? 0xd9c78f : 0x9b844e), 2, 1);
+}, [6, 6]);
+
+T.soil = pxTex(32, 32, (g, w, h) => {
+  fillNoise(g, w, h, 0x7a5c3a, 0.11, 31);
+  for (let i = 0; i < 32; i++) {
+    px(g, i, 0, col(0xb8a06a), 1, 2); px(g, i, 30, col(0xb8a06a), 1, 2);
+    px(g, 0, i, col(0xb8a06a), 2, 1); px(g, 30, i, col(0xb8a06a), 2, 1);
+  }
+  for (let y = 5; y < 28; y += 5) {
+    px(g, 3, y, col(0x4f3820), 26, 2);
+    px(g, 3, y + 2, col(0x98784e), 26, 1);
+  }
+}, [1, 1], true);
+
+T.plank = pxTex(32, 32, (g, w, h) => {
+  const r = rng(41), tones = [0xa37846, 0x91673a, 0xae814c, 0x885f34];
+  for (let y = 0; y < 32; y++) {
+    const b = tones[(y / 8) | 0];
+    for (let x = 0; x < 32; x++) px(g, x, y, col(b, 0.90 + r() * 0.18 + Math.sin(x * 0.45 + y) * 0.04));
+  }
+  for (let y = 7; y < 32; y += 8) px(g, 0, y, col(0x472c15), 32, 1);
+  px(g, 14, 0, col(0x52351a), 1, 8); px(g, 26, 8, col(0x52351a), 1, 8);
+  px(g, 6, 16, col(0x52351a), 1, 8); px(g, 20, 24, col(0x52351a), 1, 8);
+}, [4, 4]);
+
+T.logWall = pxTex(32, 32, (g, w, h) => {
+  const r = rng(51);
+  for (let x = 0; x < 32; x++) {
+    const edge = (x % 8 === 0) ? 0.56 : (x % 8 === 7) ? 0.72 : (x % 8 === 2) ? 1.15 : 0.98;
+    for (let y = 0; y < 32; y++) px(g, x, y, col(0x8e6034, edge * (0.92 + r() * 0.14)));
+  }
+  px(g, 0, 0, col(0x4a2e16), 32, 2); px(g, 0, 2, col(0xd9c298), 32, 3);
+  for (let x = 1; x < 32; x += 6) px(g, x, 3, col(0x8c704a), 3, 1);
+  px(g, 0, 28, col(0x4a2e16), 32, 4);
+}, [5, 1]);
+
+T.woodBox = pxTex(16, 16, (g, w, h) => {
+  fillNoise(g, w, h, 0x7c4f28, 0.12, 55);
+  px(g, 0, 0, col(0x472a13), 16, 2); px(g, 0, 14, col(0x472a13), 16, 2);
+  px(g, 0, 0, col(0x472a13), 2, 16); px(g, 14, 0, col(0x472a13), 2, 16);
+  px(g, 2, 7, col(0x593619), 12, 2);
+}, [1, 1], true);
+
+T.cobble = pxTex(32, 32, (g, w, h) => {
+  const r = rng(61);
+  px(g, 0, 0, col(0x563f27), 32, 32);
+  const cols = [0xb37b42, 0xc79256, 0x996534, 0xdec28d, 0x87562b, 0xefe2c4];
+  for (let row = 0; row < 4; row++) {
+    const off = (row % 2) * 4;
+    for (let c = -1; c < 5; c++) {
+      const bx = c * 8 + off, by = row * 8;
+      const cc = cols[Math.floor(r() * cols.length)];
+      px(g, bx + 1, by + 1, col(cc), 6, 6);
+      px(g, bx + 1, by + 1, col(cc, 1.2), 6, 1);
+      px(g, bx + 1, by + 6, col(cc, 0.72), 6, 1);
+    }
+  }
+}, [3, 6]);
+
+T.plaster = pxTex(32, 32, (g, w, h) => {
+  fillNoise(g, w, h, 0xdccaa0, 0.08, 71);
+  px(g, 0, 26, col(0x8d6e4c), 32, 6);
+  for (let x = 0; x < 32; x += 8) px(g, x, 26, col(0x634a31), 1, 6);
+  px(g, 0, 0, col(0x6b472a), 32, 3);
+});
+
+T.roofTile = pxTex(32, 32, (g, w, h) => {
+  const r = rng(81);
+  for (let y = 0; y < 32; y += 4) for (let x = 0; x < 32; x += 4) {
+    const c = r() > 0.35 ? 0x8f4d35 : 0x6f3b28;
+    px(g, x, y, col(c), 4, 3); px(g, x, y + 3, col(0x3f1e14), 4, 1);
+  }
+}, [3, 2]);
+
+T.plaid = (c1, c2) => pxTex(16, 16, (g) => {
+  px(g, 0, 0, col(c1), 16, 16);
+  for (let i = 0; i < 16; i += 4) { px(g, i, 0, col(c2), 2, 16); px(g, 0, i, col(c2), 16, 2); }
+  for (let y = 0; y < 16; y += 4) for (let x = 0; x < 16; x += 4) px(g, x, y, col(c2, 0.72), 2, 2);
+});
+
+T.books = pxTex(32, 32, (g) => {
+  px(g, 0, 0, col(0x6b4222), 32, 32);
+  px(g, 2, 2, col(0x3b2312), 28, 28);
+  const cols = [0xc83e32, 0x3b8c42, 0xd4a438, 0x3a6aa8, 0xa84c7d, 0xdf7838];
+  const r = rng(91);
+  [3, 12, 21].forEach((sy) => {
+    px(g, 2, sy + 7, col(0x825229), 28, 2);
+    for (let x = 3; x < 28; x += 3) {
+      const h = 5 + (r() * 3 | 0);
+      px(g, x, sy + (7 - h), col(cols[Math.floor(r() * cols.length)]), 2, h);
+    }
+  });
+}, [1, 1], true);
+
+T.kitchenFront = pxTex(32, 16, (g) => {
+  px(g, 0, 0, '#2e7544', 32, 16);
+  px(g, 2, 2, '#429e5c', 8, 12); px(g, 12, 2, '#429e5c', 8, 12); px(g, 22, 2, '#429e5c', 8, 12);
+  px(g, 8, 7, '#f2d06b', 1, 2); px(g, 18, 7, '#f2d06b', 1, 2); px(g, 28, 7, '#f2d06b', 1, 2);
+}, [1, 1], true);
+T.kitchenTile = pxTex(32, 16, (g) => {
+  px(g, 0, 0, '#f2e8cc', 32, 16);
+  for (let y = 0; y < 16; y += 4) px(g, 0, y, '#c4b38f', 32, 1);
+  for (let x = 0; x < 32; x += 4) px(g, x, 0, '#c4b38f', 1, 16);
+}, [1, 1], true);
+
+T.tvScreen = pxTex(32, 24, (g) => {
+  px(g, 0, 0, '#4a4f57', 32, 24);
+  px(g, 2, 2, '#2d333b', 24, 18);
+  px(g, 3, 3, '#7292a8', 22, 16);
+  px(g, 5, 5, '#9ec4db', 10, 6);
+  for (let y = 4; y < 19; y += 2) px(g, 3, y, 'rgba(20,30,40,0.22)', 22, 1);
+  for (let y = 4; y < 16; y += 2) px(g, 27, y, '#2b2f36', 3, 1);
+  px(g, 28, 18, '#e83a30', 2, 2);
+}, [1, 1], true);
+
+T.clockFace = pxTex(16, 16, (g) => {
+  px(g, 0, 0, '#d8ba88', 16, 16);
+  px(g, 3, 4, '#6e4726', 10, 10); px(g, 4, 5, '#a8e3f2', 8, 8);
+  px(g, 7, 6, '#2b1b0e', 1, 4); px(g, 7, 9, '#2b1b0e', 3, 1);
+  px(g, 6, 1, '#523118', 4, 2);
+}, [1, 1], true);
+
+T.tomato = pxTex(16, 16, (g) => {
+  px(g, 3, 2, '#3d8f28', 10, 5); px(g, 1, 5, '#2b731b', 14, 6); px(g, 5, 1, '#68c93c', 6, 3);
+  px(g, 3, 7, '#e04824', 10, 7); px(g, 2, 9, '#c73416', 12, 4);
+  px(g, 5, 8, '#ff865c', 3, 2); px(g, 6, 6, '#58b832', 4, 2);
+}, [1, 1], true);
+T.sprout = pxTex(16, 16, (g) => {
+  px(g, 6, 12, '#cf7d2b', 4, 3);
+  px(g, 7, 5, '#206619', 2, 8); px(g, 4, 4, '#369426', 2, 6); px(g, 10, 4, '#369426', 2, 6);
+  px(g, 3, 2, '#5bc23c', 2, 3); px(g, 11, 2, '#5bc23c', 2, 3); px(g, 7, 2, '#5bc23c', 2, 3);
+}, [1, 1], true);
+T.flower = pxTex(16, 16, (g) => {
+  px(g, 4, 10, '#368f24', 8, 4); px(g, 6, 6, '#48ab30', 4, 6);
+  px(g, 2, 3, '#e06ac8', 5, 4); px(g, 9, 3, '#e06ac8', 5, 4);
+  px(g, 3, 4, '#ffabf0', 2, 2); px(g, 10, 4, '#ffabf0', 2, 2);
+  px(g, 7, 4, '#ffe159', 2, 2);
+}, [1, 1], true);
+
+T.rug = pxTex(32, 32, (g) => {
+  px(g, 0, 0, col(0xdfd6bc), 32, 32);
+  px(g, 2, 2, col(0x9ea890), 28, 28);
+  px(g, 4, 4, col(0xd4ccb2), 24, 24);
+  for (let y = 6; y < 26; y += 4) for (let x = 6; x < 26; x += 4) px(g, x, y, col(0xbdb49a), 2, 2);
+}, [1, 1], true);
+
+T.roundRug = pxTex(64, 64, (g) => {
+  px(g, 0, 0, '#b58038', 64, 64);
+  for (let r = 34; r > 0; r -= 3) {
+    g.fillStyle = (r % 6 === 0) ? '#f2d896' : '#ba863c';
+    g.beginPath(); g.arc(32, 32, r, 0, TAU); g.fill();
+  }
+}, [1, 1], true);
+
+// ------------------------------------------------------------ Helper Primitives & Shadow Disc
+function box(w, h, d, mat, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); return m;
+}
+function sph(r, mat, sx = 1, sy = 1, sz = 1, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), mat);
+  m.scale.set(sx, sy, sz); m.position.set(x, y, z); return m;
+}
+function cyl(rt, rb, h, mat, x = 0, y = 0, z = 0, seg = 9) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat);
+  m.position.set(x, y, z); return m;
+}
+function blobShadow(r = 0.45) {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(r, 12), basic({ color: 0x1a140d, transparent: true, opacity: 0.44 }));
+  m.rotation.x = -Math.PI / 2; m.position.y = 0.025; return m;
+}
+
+// ------------------------------------------------------------ LIVING 1999 PS1 CHARACTER MOTION HELPERS
+// Never let characters sit like static vertical-bobbing statues! Use animWalk / animIdle / animTalk.
+function animWalk(ch, ts, phase = 0, speed = 8) {
+  const s = Math.sin(ts * speed + phase);
+  if (ch.legL) ch.legL.rotation.x = s * 0.55;
+  if (ch.legR) ch.legR.rotation.x = -s * 0.55;
+  if (ch.armL && !ch.holding) ch.armL.rotation.x = -s * 0.48;
+  if (ch.armR && !ch.holding) ch.armR.rotation.x = s * 0.48;
+  if (ch.body) { ch.body.position.y = Math.abs(s) * 0.09; ch.body.rotation.z = s * 0.06; }
+}
+function animIdle(ch, ts, phase = 0) {
+  const b = Math.sin(ts * 3.8 + phase);
+  if (ch.body) { ch.body.position.y = Math.max(0, b) * 0.04; ch.body.rotation.z = Math.sin(ts * 1.9 + phase) * 0.03; }
+  if (ch.head) ch.head.rotation.x = Math.sin(ts * 2.4 + phase) * 0.06;
+  if (ch.armL && !ch.holding) ch.armL.rotation.z = 0.14 + b * 0.06;
+  if (ch.armR && !ch.holding) ch.armR.rotation.z = -0.14 - b * 0.06;
+}
+function animTalk(ch, ts, phase = 0) {
+  const h = Math.abs(Math.sin(ts * 6.5 + phase));
+  if (ch.body) { ch.body.position.y = h * 0.08; ch.body.rotation.z = Math.sin(ts * 3.2 + phase) * 0.05; }
+  if (ch.head) ch.head.rotation.x = -0.04 + h * 0.12;
+  if (ch.armL && !ch.holding) ch.armL.rotation.x = -0.25 - h * 0.35;
+  if (ch.armR && !ch.holding) ch.armR.rotation.x = -0.25 - Math.abs(Math.cos(ts * 6.5 + phase)) * 0.35;
+}
+
+// ------------------------------------------------------------ SOFT ROUNDED PS1 GOURAUD CHIBI CHARACTERS
+// True 1999 Harvest Moon proportions: plump rounded overalls torso, tapered limbs, smooth Gouraud heads (ZERO Minecraft cubes!)
+function chibiFace(mood = 'calm', eyesCol = '#1b1310') {
+  return pxTex(32, 32, (g) => {
+    g.clearRect(0, 0, 32, 32);
+    px(g, 4, 18, '#eb8680', 5, 3); px(g, 23, 18, '#eb8680', 5, 3);
+    if (mood === 'happy') {
+      px(g, 8, 12, eyesCol, 5, 2); px(g, 7, 14, eyesCol, 2, 2); px(g, 12, 14, eyesCol, 2, 2);
+      px(g, 19, 12, eyesCol, 5, 2); px(g, 18, 14, eyesCol, 2, 2); px(g, 23, 14, eyesCol, 2, 2);
+      px(g, 13, 21, '#853324', 6, 3);
+    } else {
+      px(g, 8, 9, eyesCol, 5, 9); px(g, 9, 10, '#ffffff', 2, 3);
+      px(g, 19, 9, eyesCol, 5, 9); px(g, 20, 10, '#ffffff', 2, 3);
+      px(g, 14, 22, '#853324', 4, 2);
+    }
+  }, [1, 1], true);
+}
+
+function makeFarmer({ capCol = 0x2688eb, visorCol = 0xc47b3b, shirtCol = 0xf4f0e4, overallCol = 0x295ac2, bandanaCol = 0xdc3626, hairCol = 0x7d4822, holding = null } = {}) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  root.add(blobShadow(0.48));
+
+  // Soft rounded tapered PS1 legs + chunky rounded boots
+  const legL = new THREE.Group(), legR = new THREE.Group();
+  legL.position.set(-0.15, 0.34, 0); legR.position.set(0.15, 0.34, 0);
+  [legL, legR].forEach((lg) => {
+    lg.add(cyl(0.12, 0.11, 0.24, gouraud({ color: overallCol }), 0, -0.11, 0));
+    lg.add(sph(0.14, gouraud({ color: 0x3b2c26 }), 0.95, 0.65, 1.25, 0, -0.26, 0.05));
+    body.add(lg);
+  });
+
+  // Plump rounded barrel overalls torso + soft red bandana collar + gold button dots!
+  body.add(sph(0.32, gouraud({ color: overallCol }), 1.02, 0.92, 0.85, 0, 0.56, 0));
+  body.add(cyl(0.28, 0.31, 0.14, gouraud({ color: bandanaCol }), 0, 0.80, 0));
+  body.add(sph(0.11, gouraud({ color: bandanaCol }), 1.1, 0.9, 0.6, 0, 0.72, 0.25));
+  body.add(sph(0.05, gouraud({ color: 0xf5cc4c }), 1, 1, 0.6, -0.14, 0.65, 0.25));
+  body.add(sph(0.05, gouraud({ color: 0xf5cc4c }), 1, 1, 0.6, 0.14, 0.65, 0.25));
+
+  // Rounded puffy sleeves + soft white mitten hands
+  const armL = new THREE.Group(), armR = new THREE.Group();
+  armL.position.set(-0.34, 0.74, 0); armR.position.set(0.34, 0.74, 0);
+  [armL, armR].forEach((ar) => {
+    ar.add(cyl(0.10, 0.09, 0.24, gouraud({ color: shirtCol }), 0, -0.12, 0));
+    ar.add(sph(0.13, gouraud({ color: 0xf7f4ed }), 1, 1, 1, 0, -0.27, 0));
+    body.add(ar);
+  });
+
+  // Smooth Gouraud PS1 clay-chibi head (ZERO harsh dark face triangles!)
+  const head = new THREE.Group(); head.position.set(0, 1.20, 0); body.add(head);
+  const skull = sph(0.43, gouraud({ color: 0xf5cca0 }), 1.04, 0.96, 0.96); head.add(skull);
+  const fPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.66), basic({ map: chibiFace('calm'), transparent: true, alphaTest: 0.1 }));
+  fPlane.position.set(0, -0.02, 0.42); fPlane.rotation.x = -0.14; head.add(fPlane);
+  // Iconic blue cap tilted slightly back + rounded side-back tan brim + soft hair tufts
+  const capGrp = new THREE.Group(); capGrp.position.y = 0.09; capGrp.rotation.x = -0.24; head.add(capGrp);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 9, 0, TAU, 0, Math.PI * 0.48), gouraud({ color: capCol }));
+  capGrp.add(cap);
+  const brim = sph(0.24, gouraud({ color: visorCol }), 1.0, 0.26, 0.95, 0.24, 0.02, -0.32); brim.rotation.y = 0.55; capGrp.add(brim);
+  head.add(sph(0.11, gouraud({ color: hairCol }), 0.85, 1.05, 1.0, -0.39, 0.03, 0.06));
+  head.add(sph(0.11, gouraud({ color: hairCol }), 0.85, 1.05, 1.0, 0.39, 0.03, 0.06));
+
+  if (holding === 'crop') {
+    armL.rotation.x = -2.55; armR.rotation.x = -2.55;
+    body.add(sph(0.28, gouraud({ color: 0xde4622 }), 1.08, 0.92, 1.08, 0, 1.88, 0.08));
+    body.add(sph(0.14, gouraud({ color: 0x4db52d }), 1.2, 0.55, 1.2, 0, 2.13, 0.08));
+  }
+  return { root, body, head, armL, armR, legL, legR, holding: Boolean(holding) };
+}
+
+function makeSprite(hatCol = 0x2663d9) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body); root.add(blobShadow(0.28));
+  body.add(cyl(0.15, 0.20, 0.38, gouraud({ color: hatCol }), 0, 0.24, 0));
+  body.add(sph(0.24, gouraud({ color: 0xf5cfa6 }), 1.04, 0.96, 0.96, 0, 0.58, 0));
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.38), basic({ map: chibiFace('happy'), transparent: true, alphaTest: 0.1 }));
+  f.position.set(0, 0.57, 0.24); f.rotation.x = -0.14; body.add(f);
+  body.add(cyl(0.27, 0.27, 0.08, gouraud({ color: 0xf7f4ed }), 0, 0.76, 0, 10));
+  const hat = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.52, 10), gouraud({ color: hatCol })); hat.position.y = 1.04; hat.rotation.z = -0.15; body.add(hat);
+  body.add(sph(0.08, gouraud({ color: 0xffffff }), 1, 1, 1, 0.06, 1.28, 0));
+  return root;
+}
+
+function makeVillager({ hairCol = 0xd97d26, topCol = 0x4d9c58, bottomCol = 0x3b589c, longHair = false } = {}) {
+  return makeRichNPC({ hairCol, topCol, bottomCol, hairStyle: longHair ? 'long' : 'short' }).root;
+}
+
+function makeRichNPC({
+  hairCol = 0x7d4822, topCol = 0x4d9c58, bottomCol = 0x3b589c, skinCol = 0xf5cca0,
+  mood = 'calm', hat = 'none', hatCol = 0x2c2b33, hairStyle = 'short',
+  apron = false, mustache = false, glasses = false, prop = 'none'
+} = {}) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  root.add(blobShadow(0.42));
+  const legL = new THREE.Group(), legR = new THREE.Group();
+  legL.position.set(-0.14, 0.30, 0); legR.position.set(0.14, 0.30, 0);
+  [legL, legR].forEach((lg) => {
+    lg.add(cyl(0.11, 0.10, 0.22, gouraud({ color: bottomCol }), 0, -0.10, 0));
+    lg.add(sph(0.13, gouraud({ color: 0x3b2c26 }), 0.95, 0.65, 1.2, 0, -0.23, 0.04));
+    body.add(lg);
+  });
+  body.add(sph(0.30, gouraud({ color: topCol }), 1.0, 0.95, 0.82, 0, 0.54, 0));
+  if (apron) body.add(cyl(0.24, 0.27, 0.44, gouraud({ color: 0xf4efe2 }), 0, 0.44, 0.08, 10));
+  const armL = new THREE.Group(), armR = new THREE.Group();
+  armL.position.set(-0.32, 0.70, 0); armR.position.set(0.32, 0.70, 0);
+  [armL, armR].forEach((ar) => {
+    ar.add(cyl(0.09, 0.08, 0.24, gouraud({ color: topCol }), 0, -0.11, 0));
+    ar.add(sph(0.11, gouraud({ color: skinCol }), 1, 1, 1, 0, -0.25, 0));
+    body.add(ar);
+  });
+  const head = new THREE.Group(); head.position.set(0, 1.10, 0); body.add(head);
+  head.add(sph(0.39, gouraud({ color: skinCol }), 1.04, 0.96, 0.96));
+  const fTex = pxTex(32, 32, (g) => {
+    px(g, 4, 18, '#eb8680', 5, 3); px(g, 23, 18, '#eb8680', 5, 3);
+    if (mood === 'happy') {
+      px(g, 8, 12, '#1b1310', 5, 2); px(g, 7, 14, '#1b1310', 2, 2); px(g, 12, 14, '#1b1310', 2, 2);
+      px(g, 19, 12, '#1b1310', 5, 2); px(g, 18, 14, '#1b1310', 2, 2); px(g, 23, 14, '#1b1310', 2, 2);
+      px(g, 13, 21, '#853324', 6, 3);
+    } else if (mood === 'cheer') {
+      px(g, 8, 10, '#1b1310', 5, 7); px(g, 9, 11, '#ffffff', 2, 2);
+      px(g, 19, 10, '#1b1310', 5, 7); px(g, 20, 11, '#ffffff', 2, 2);
+      px(g, 12, 20, '#a63326', 8, 5); px(g, 14, 22, '#f2998f', 4, 2);
+    } else {
+      px(g, 8, 9, '#1b1310', 5, 9); px(g, 9, 10, '#ffffff', 2, 3);
+      px(g, 19, 9, '#1b1310', 5, 9); px(g, 20, 10, '#ffffff', 2, 3);
+      px(g, 14, 22, '#853324', 4, 2);
+    }
+    if (glasses) {
+      px(g, 6, 9, '#2b303a', 9, 2); px(g, 6, 17, '#2b303a', 9, 2); px(g, 6, 9, '#2b303a', 2, 10); px(g, 13, 9, '#2b303a', 2, 10);
+      px(g, 17, 9, '#2b303a', 9, 2); px(g, 17, 17, '#2b303a', 9, 2); px(g, 17, 9, '#2b303a', 2, 10); px(g, 24, 9, '#2b303a', 2, 10);
+      px(g, 15, 12, '#2b303a', 2, 2);
+    }
+    if (mustache) {
+      const mc = col(hairCol);
+      px(g, 8, 19, mc, 16, 4); px(g, 6, 21, mc, 5, 3); px(g, 21, 21, mc, 5, 3);
+    }
+  }, [1, 1], true);
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.60), basic({ map: fTex, transparent: true, alphaTest: 0.1 }));
+  f.position.set(0, -0.01, 0.38); f.rotation.x = -0.14; head.add(f);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.41, 12, 9, 0, TAU, 0, Math.PI * 0.46), gouraud({ color: hairCol }));
+  hair.position.y = 0.08; hair.rotation.x = -0.22; head.add(hair);
+  if (hairStyle === 'long') head.add(sph(0.36, gouraud({ color: hairCol }), 1.05, 1.05, 0.55, 0, -0.18, -0.24));
+  if (hairStyle === 'ponytail') {
+    head.add(sph(0.13, gouraud({ color: 0xe64c78 }), 1, 1, 1, 0, 0.12, -0.38));
+    head.add(sph(0.18, gouraud({ color: hairCol }), 0.85, 1.65, 0.85, 0, -0.16, -0.46));
+  }
+  if (hairStyle === 'braids') {
+    head.add(cyl(0.09, 0.07, 0.56, gouraud({ color: hairCol }), -0.39, -0.18, -0.04));
+    head.add(cyl(0.09, 0.07, 0.56, gouraud({ color: hairCol }), 0.39, -0.18, -0.04));
+  }
+  if (hat === 'tophat') {
+    head.add(cyl(0.50, 0.50, 0.07, gouraud({ color: hatCol }), 0, 0.34, 0, 12));
+    head.add(cyl(0.34, 0.36, 0.48, gouraud({ color: hatCol }), 0, 0.58, 0, 12));
+    head.add(cyl(0.36, 0.36, 0.10, gouraud({ color: 0xcc3428 }), 0, 0.42, 0, 12));
+  } else if (hat === 'bandana') {
+    head.add(cyl(0.42, 0.42, 0.16, gouraud({ color: hatCol }), 0, 0.22, 0, 12));
+  } else if (hat === 'cap') {
+    const cp = new THREE.Mesh(new THREE.SphereGeometry(0.43, 12, 9, 0, TAU, 0, Math.PI * 0.45), gouraud({ color: hatCol })); cp.position.y = 0.09; cp.rotation.x = -0.20; head.add(cp);
+    head.add(sph(0.22, gouraud({ color: hatCol }), 1.0, 0.25, 0.9, 0, 0.16, 0.34));
+  }
+  if (prop === 'mug') {
+    armR.add(cyl(0.11, 0.10, 0.24, gouraud({ color: 0xc28a46 }), 0.06, -0.18, 0.18));
+    armR.add(sph(0.12, gouraud({ color: 0xfff8e6 }), 1, 0.55, 1, 0.06, -0.05, 0.18));
+  } else if (prop === 'lute') {
+    body.add(sph(0.25, gouraud({ color: 0xb86e32 }), 0.95, 1.15, 0.55, 0.12, 0.48, 0.28));
+    const nk = cyl(0.04, 0.04, 0.55, gouraud({ color: 0x6b3e1c }), -0.22, 0.72, 0.28); nk.rotation.z = 0.72; body.add(nk);
+  }
+  return { root, body, head, armL, armR, legL, legR };
+}
+
+// ------------------------------------------------------------ SOFT ROUNDED PS1 FARM ANIMALS (ZERO MINECRAFT CUBES!)
+function makeChicken() {
+  const g = new THREE.Group(); g.add(blobShadow(0.32));
+  g.add(sph(0.30, gouraud({ color: 0xf8f3e6 }), 0.96, 0.88, 1.18, 0, 0.29, 0));
+  g.add(sph(0.11, gouraud({ color: 0xd92626 }), 0.55, 0.95, 1.1, 0, 0.56, 0.14)); // soft comb
+  g.add(sph(0.08, gouraud({ color: 0xf2b730 }), 0.75, 0.65, 1.35, 0, 0.36, 0.36)); // beak
+  g.add(sph(0.18, gouraud({ color: 0xebe4d3 }), 1.2, 0.65, 0.95, 0, 0.28, -0.04)); // folded wings
+  return g;
+}
+
+function makeRooster(colBody = 0xc94426) {
+  const g = new THREE.Group(); g.add(blobShadow(0.32));
+  g.add(sph(0.30, gouraud({ color: colBody }), 0.96, 0.90, 1.22, 0, 0.30, 0));
+  g.add(sph(0.12, gouraud({ color: 0xe62424 }), 0.55, 1.0, 1.2, 0, 0.59, 0.12));
+  g.add(sph(0.08, gouraud({ color: 0xf5bd32 }), 0.75, 0.65, 1.35, 0, 0.38, 0.36));
+  const tail = sph(0.16, gouraud({ color: 0x285c34 }), 0.65, 1.35, 0.9, 0, 0.48, -0.34); tail.rotation.x = -0.35; g.add(tail);
+  return g;
+}
+
+function makeDog() {
+  // Soft rounded Harvest Moon puppy/farm dog (NO blocky cubes!)
+  const g = new THREE.Group(); g.add(blobShadow(0.38));
+  g.add(sph(0.24, gouraud({ color: 0xc97b36 }), 0.92, 0.86, 1.38, 0, 0.33, 0)); // plump oval body
+  g.add(sph(0.20, gouraud({ color: 0xf5e8cf }), 0.82, 0.65, 1.15, 0, 0.24, 0.04)); // cream belly
+  g.add(cyl(0.19, 0.21, 0.09, gouraud({ color: 0xd62b2b }), 0, 0.44, 0.22)); // red bandana collar
+  const head = new THREE.Group(); head.position.set(0, 0.58, 0.26); g.add(head);
+  head.add(sph(0.23, gouraud({ color: 0xd4853d }), 1.0, 0.94, 1.04)); // rounded puppy head
+  head.add(sph(0.13, gouraud({ color: 0xf7ebd4 }), 0.95, 0.78, 1.15, 0, -0.06, 0.20)); // soft muzzle
+  head.add(sph(0.055, gouraud({ color: 0x241914 }), 1.1, 0.8, 0.9, 0, -0.01, 0.33)); // glossy nose
+  head.add(sph(0.045, basic({ color: 0x1a120e }), 0.8, 1.1, 0.6, -0.10, 0.05, 0.21));
+  head.add(sph(0.045, basic({ color: 0x1a120e }), 0.8, 1.1, 0.6, 0.10, 0.05, 0.21));
+  // Cute soft floppy ears
+  const earL = sph(0.10, gouraud({ color: 0x9c5520 }), 0.55, 1.25, 0.85, -0.21, 0.06, -0.02); earL.rotation.z = 0.35; head.add(earL);
+  const earR = sph(0.10, gouraud({ color: 0x9c5520 }), 0.55, 1.25, 0.85, 0.21, 0.06, -0.02); earR.rotation.z = -0.35; head.add(earR);
+  const tail = cyl(0.05, 0.07, 0.28, gouraud({ color: 0xd4853d }), 0, 0.46, -0.32); tail.rotation.x = -0.55; g.add(tail);
+  [[-0.12, 0.18], [0.12, 0.18], [-0.12, -0.18], [0.12, -0.18]].forEach(([x, z]) => g.add(cyl(0.06, 0.06, 0.22, gouraud({ color: 0xf2e4ca }), x, 0.11, z)));
+  return { root: g, head, tail };
+}
+
+function makeHorseWithRider() {
+  // Soft rounded Harvest Moon PS1 pony (Reference Image 4 — barrel torso, tapered neck, soft muzzle, expressive eyes!)
+  const root = new THREE.Group(), hBody = new THREE.Group(); root.add(hBody);
+  root.add(blobShadow(0.88));
+  hBody.add(sph(0.45, gouraud({ color: 0x8f5329 }), 0.88, 0.84, 1.62, 0, 0.90, 0)); // plump barrel torso
+  hBody.add(sph(0.42, gouraud({ color: 0x5c3216 }), 0.95, 0.30, 0.82, 0, 1.22, -0.04)); // saddle pad
+  hBody.add(cyl(0.39, 0.41, 0.16, gouraud({ color: 0xd62b2b }), 0, 0.98, 0.50)); // red collar harness
+  // Tapered curved neck + rounded pony head + lighter tan muzzle + cute white-ringed eyes!
+  const neck = new THREE.Group(); neck.position.set(0, 1.12, 0.52); hBody.add(neck);
+  const nMesh = cyl(0.19, 0.28, 0.66, gouraud({ color: 0x8f5329 }), 0, 0.26, 0.08); nMesh.rotation.x = 0.22; neck.add(nMesh);
+  neck.add(sph(0.14, gouraud({ color: 0x4a2611 }), 0.72, 2.1, 0.95, 0, 0.36, -0.14)); // flowing mane
+  const hHead = new THREE.Group(); hHead.position.set(0, 0.58, 0.24); hHead.rotation.x = 0.22; neck.add(hHead);
+  hHead.add(sph(0.25, gouraud({ color: 0x9c5c30 }), 0.92, 0.90, 1.38)); // rounded head
+  hHead.add(sph(0.18, gouraud({ color: 0xc99262 }), 0.90, 0.78, 0.95, 0, -0.04, 0.32)); // soft muzzle
+  [-0.22, 0.22].forEach((ex) => {
+    hHead.add(sph(0.085, basic({ color: 0xffffff }), 0.45, 1.15, 1.0, ex, 0.07, 0.12));
+    hHead.add(sph(0.06, basic({ color: 0x1a120e }), 0.50, 1.15, 0.95, ex * 1.06, 0.07, 0.14));
+  });
+  hHead.add(cyl(0.03, 0.07, 0.22, gouraud({ color: 0x733f1d }), -0.12, 0.28, -0.08));
+  hHead.add(cyl(0.03, 0.07, 0.22, gouraud({ color: 0x733f1d }), 0.12, 0.28, -0.08));
+  // Flowing curved tail + 4 rounded tapered trotting legs with dark hooves!
+  const tail = sph(0.14, gouraud({ color: 0x4a2611 }), 0.78, 2.2, 0.85, 0, 0.78, -0.78); tail.rotation.x = 0.40; hBody.add(tail);
+  const legs = [[-0.23, 0.46], [0.23, 0.46], [-0.23, -0.46], [0.23, -0.46]].map(([x, z]) => {
+    const lg = new THREE.Group(); lg.position.set(x, 0.64, z);
+    lg.add(cyl(0.10, 0.085, 0.48, gouraud({ color: 0x7d4622 }), 0, -0.23, 0));
+    lg.add(cyl(0.095, 0.11, 0.16, gouraud({ color: 0x33221a }), 0, -0.53, 0.02));
+    hBody.add(lg); return lg;
+  });
+  const rider = makeFarmer();
+  rider.root.children[1].visible = false; // hide ground shadow on horse back
+  rider.root.position.set(0, 1.04, -0.05);
+  hBody.add(rider.root);
+  return { root, hBody, neck, legs, rider };
+}
+
+function makeCow() {
+  const g = new THREE.Group(); g.add(blobShadow(0.82));
+  const cowTex = pxTex(32, 32, (ctx) => {
+    px(ctx, 0, 0, '#f5f2ea', 32, 32);
+    px(ctx, 4, 4, '#242228', 10, 9); px(ctx, 19, 14, '#242228', 9, 11); px(ctx, 6, 20, '#242228', 7, 7);
+  });
+  g.add(sph(0.66, gouraud({ map: cowTex }), 0.96, 0.88, 1.25, 0, 0.76, 0));
+  const hd = new THREE.Group(); hd.position.set(0, 0.96, 0.80); g.add(hd);
+  hd.add(sph(0.32, gouraud({ color: 0xf5f2ea }), 1.0, 0.92, 0.95));
+  hd.add(sph(0.24, gouraud({ color: 0xf2a6b0 }), 1.22, 0.72, 0.85, 0, -0.10, 0.24)); // plump pink muzzle
+  hd.add(sph(0.05, basic({ color: 0x1a1514 }), 0.8, 1.1, 0.6, -0.16, 0.08, 0.26));
+  hd.add(sph(0.05, basic({ color: 0x1a1514 }), 0.8, 1.1, 0.6, 0.16, 0.08, 0.26));
+  hd.add(cyl(0.03, 0.07, 0.18, gouraud({ color: 0xe6d6a8 }), -0.22, 0.28, -0.04));
+  hd.add(cyl(0.03, 0.07, 0.18, gouraud({ color: 0xe6d6a8 }), 0.22, 0.28, -0.04));
+  [[-0.28, 0.40], [0.28, 0.40], [-0.28, -0.40], [0.28, -0.40]].forEach(([x, z]) => g.add(cyl(0.11, 0.10, 0.42, gouraud({ color: 0x26242b }), x, 0.21, z)));
+  return { root: g, head: hd };
+}
+
+function makeEmotionBubble(kind = 'heart') {
+  const texB = pxTex(24, 24, (g) => {
+    px(g, 2, 2, '#4d2f18', 20, 16); px(g, 4, 4, '#fffaf0', 16, 12);
+    px(g, 10, 18, '#4d2f18', 4, 4); px(g, 11, 18, '#fffaf0', 2, 2);
+    if (kind === 'heart') {
+      px(g, 7, 6, '#e84a76', 4, 4); px(g, 13, 6, '#e84a76', 4, 4);
+      px(g, 7, 9, '#e84a76', 10, 3); px(g, 9, 12, '#e84a76', 6, 2); px(g, 11, 14, '#e84a76', 2, 1);
+    } else if (kind === 'note') {
+      px(g, 11, 6, '#2e8de6', 2, 7); px(g, 11, 6, '#2e8de6', 5, 2); px(g, 8, 11, '#2e8de6', 4, 3);
+    } else if (kind === 'bang') {
+      px(g, 11, 5, '#d92626', 2, 6); px(g, 11, 13, '#d92626', 2, 2);
+    }
+  }, [1, 1], true);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: texB, transparent: true }));
+  s.scale.set(0.72, 0.72, 1);
+  return s;
+}
+
+// ------------------------------------------------------------ Farm, Cabin, Town & Hut Prop Kits
+function makeCropCross(tex, scale = 0.85) {
+  const g = new THREE.Group();
+  const m = basic({ map: tex, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
+  const p1 = new THREE.Mesh(new THREE.PlaneGeometry(scale, scale), m); p1.position.y = scale * 0.45;
+  const p2 = p1.clone(); p2.rotation.y = Math.PI / 2;
+  g.add(p1, p2); return g;
+}
+
+function makePlot3x3(cropType = 'tomato', x0 = 0, z0 = 0) {
+  const g = new THREE.Group(); g.position.set(x0, 0, z0);
+  const soilM = lam({ map: T.soil });
+  const cTex = cropType === 'tomato' ? T.tomato : cropType === 'flower' ? T.flower : T.sprout;
+  for (let r = -1; r <= 1; r++) for (let c = -1; c <= 1; c++) {
+    const tile = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), soilM);
+    tile.rotation.x = -Math.PI / 2; tile.position.set(c * 0.94, 0.02, r * 0.94); g.add(tile);
+    const cr = makeCropCross(cTex, cropType === 'tomato' ? 0.92 : 0.76);
+    cr.position.set(c * 0.94, 0.02, r * 0.94); g.add(cr);
+  }
+  return g;
+}
+
+function makeStump(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.add(blobShadow(0.35));
+  const bark = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.30, 0.58, 8), lam({ map: T.logWall }));
+  bark.position.y = 0.29; g.add(bark);
+  const top = new THREE.Mesh(new THREE.CircleGeometry(0.28, 8), lam({ color: 0xc29864 }));
+  top.rotation.x = -Math.PI / 2; top.position.y = 0.585; g.add(top);
+  return g;
+}
+
+function makeBoulder(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.add(blobShadow(0.40));
+  const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), gouraud({ color: 0x7c8085 }));
+  m.scale.set(1.1, 0.78, 1.05); m.position.y = 0.24; g.add(m);
+  return g;
+}
+
+function makePineTree(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.add(blobShadow(0.95));
+  g.add(cyl(0.22, 0.28, 1.0, lam({ color: 0x6b4423 }), 0, 0.5, 0, 7));
+  const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.3, 8), gouraud({ color: 0x2b7524 })); c1.position.y = 1.45; g.add(c1);
+  const c2 = new THREE.Mesh(new THREE.ConeGeometry(0.82, 1.15, 8), gouraud({ color: 0x3b942c })); c2.position.y = 2.15; g.add(c2);
+  return g;
+}
+
+function makeLeafTree(x, z, crownCol = 0x3f9c2e) {
+  // Rounded pastoral Harvest Moon deciduous oak/apple tree (balances sharp pine cones!)
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.add(blobShadow(1.05));
+  g.add(cyl(0.22, 0.32, 1.35, gouraud({ color: 0x704624 }), 0, 0.675, 0, 8));
+  g.add(sph(0.92, gouraud({ color: crownCol }), 1.15, 0.92, 1.1, 0, 1.85, 0));
+  g.add(sph(0.66, gouraud({ color: crownCol }), 1.05, 0.95, 1.0, -0.52, 1.65, 0.25));
+  g.add(sph(0.62, gouraud({ color: crownCol }), 1.05, 0.95, 1.0, 0.55, 1.72, -0.20));
+  return g;
+}
+
+function makeBookshelf(w = 1.75, h = 1.85, d = 0.62) {
+  const wMat = lam({ map: T.woodBox });
+  const bMat = lam({ map: T.books });
+  return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [wMat, wMat, wMat, wMat, bMat, wMat]);
+}
+
+function makePostbox(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.add(blobShadow(0.38));
+  g.add(box(0.46, 0.16, 0.46, lam({ color: 0xb0b5bd }), 0, 0.08, 0));
+  g.add(box(0.22, 0.54, 0.22, lam({ color: 0xd62424 }), 0, 0.43, 0));
+  g.add(box(0.56, 0.66, 0.48, lam({ color: 0xe62929 }), 0, 1.00, 0));
+  g.add(box(0.40, 0.08, 0.05, lam({ color: 0x261212 }), 0, 1.16, 0.25));
+  g.add(box(0.26, 0.06, 0.04, basic({ color: 0xfff8eb }), 0, 0.98, 0.25));
+  g.add(box(0.06, 0.18, 0.04, basic({ color: 0xfff8eb }), 0, 0.89, 0.25));
+  return g;
+}
+
+function makeBarrel(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.add(blobShadow(0.42));
+  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.32, 0.84, 8), lam({ map: T.logWall }));
+  b.position.y = 0.42; g.add(b);
+  const cap = new THREE.Mesh(new THREE.CircleGeometry(0.34, 8), lam({ color: 0x9c6e3c }));
+  cap.rotation.x = -Math.PI / 2; cap.position.y = 0.845; g.add(cap);
+  [0.24, 0.62].forEach((y) => {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.07, 8), lam({ color: 0x3b3532 }));
+    band.position.y = y; g.add(band);
+  });
+  return g;
+}
+
+function makePlaidBed(c1, c2) {
+  const g = new THREE.Group();
+  g.add(box(1.12, 0.40, 1.60, lam({ color: 0x6e4726 }), 0, 0.20, 0));
+  g.add(box(1.16, 0.66, 0.14, lam({ color: 0x59361a }), 0, 0.43, -0.76));
+  g.add(box(1.00, 0.24, 1.46, lam({ color: 0xf2ede0 }), 0, 0.46, 0.02));
+  g.add(box(1.04, 0.26, 1.06, lam({ map: T.plaid(c1, c2) }), 0, 0.50, 0.22));
+  g.add(box(0.66, 0.14, 0.30, lam({ color: 0xfff8e6 }), 0, 0.62, -0.46));
+  return g;
+}
+
+function makeElfKitchen() {
+  const g = new THREE.Group();
+  const gr = lam({ color: 0x2e7544 }), fr = lam({ map: T.kitchenFront });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.78, 0.74), [gr, gr, lam({ color: 0xd4c39a }), gr, fr, gr]);
+  base.position.y = 0.39; g.add(base);
+  g.add(box(0.54, 0.06, 0.42, lam({ color: 0x739eb0 }), -0.42, 0.80, 0.04));
+  g.add(box(0.08, 0.22, 0.08, lam({ color: 0xc2ccd4 }), -0.42, 0.90, -0.22));
+  g.add(box(1.72, 0.82, 0.10, lam({ map: T.kitchenTile }), 0, 1.20, -0.32));
+  g.add(box(1.76, 0.44, 0.42, lam({ color: 0x27693b }), 0, 1.66, -0.18));
+  return g;
+}
+
+let rainDrops = null;
+function addWeatherParticles() {
+  if (SPEC.weather !== 'rain') return;
+  const r = rng(777);
+  rainDrops = new THREE.Group();
+  const dm = basic({ color: 0xc8eeff, transparent: true, opacity: 0.78 });
+  for (let i = 0; i < 55; i++) {
+    const d = box(0.035, 0.62, 0.035, dm, (r() - 0.5) * 10, r() * 6, (r() - 0.5) * 10);
+    d.rotation.z = 0.16; d.userData = { y0: d.position.y };
+    rainDrops.add(d);
+  }
+  scene.add(rainDrops);
+}
+
+// ##################################################################################################
+// #  PRESET SCENES ('farm' | 'cabin' | 'town' | 'hut') — 4 Iconic 1999 PS1 Reference Worlds        #
+// ##################################################################################################
+const PRESET = SPEC.preset || 'farm';
+drawWeatherBadge(SPEC.weather);
+document.getElementById('dateTxt').textContent = SPEC.date;
+const tParts = String(SPEC.time).trim().split(/\s+/);
+document.getElementById('ampmTxt').textContent = tParts[0] || 'AM';
+document.getElementById('timeTxt').textContent = tParts[1] || '9:10';
+document.getElementById('speakerTab').textContent = SPEC.speaker || 'Farmer';
+const dlgTxtEl = document.getElementById('dlgTxt'), dlgArrEl = document.getElementById('dlgArrow');
+
+let skyDome = null;
+let updateScene = () => {};
+
+if (PRESET === 'farm') {
+  const isNight = SPEC.weather === 'night', isRain = SPEC.weather === 'rain';
+  skyDome = makePS1Sky(isNight ? 'night' : isRain ? 'rain' : 'day');
+  scene.add(new THREE.HemisphereLight(isNight ? 0x7a96d4 : isRain ? 0xcce0eb : 0xfffce8, 0x5c4f33, isNight ? 0.90 : 1.42));
+  const sun = new THREE.DirectionalLight(isNight ? 0x8aa8e6 : 0xfff2cf, isNight ? 0.65 : 1.25); sun.position.set(-8, 14, 10); scene.add(sun);
+
+  const grassOuter = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), lam({ map: T.grass }));
+  grassOuter.rotation.x = -Math.PI / 2; scene.add(grassOuter);
+  const clearing = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 13.5), lam({ map: T.farmGround }));
+  clearing.rotation.x = -Math.PI / 2; clearing.position.set(0.2, 0.01, 0.3); scene.add(clearing);
+
+  scene.add(makePlot3x3('tomato', 1.4, -2.5));
+  scene.add(makePlot3x3('sprout', -1.8, -0.6));
+  scene.add(makePlot3x3('flower', 1.6, 1.5));
+
+  scene.add(makeLeafTree(-4.1, -4.6, 0x43a330), makePineTree(-2.0, -5.2));
+  scene.add(box(1.15, 0.72, 0.85, lam({ map: T.woodBox }), 2.8, 0.36, -5.0));
+
+  for (let i = 0; i < 4; i++) scene.add(makeStump(-3.1 + i * 0.88, 1.75 + i * 0.56));
+  scene.add(makeBoulder(-3.2, -2.5), makeBoulder(-2.6, -3.4), makeBoulder(3.3, -0.4));
+  const ch1 = makeChicken(); ch1.position.set(-2.35, 0, 1.15); ch1.rotation.y = 0.95; scene.add(ch1);
+  const ch2 = makeChicken(); ch2.position.set(-1.35, 0, 1.55); ch2.rotation.y = -0.35; scene.add(ch2);
+
+  const farmer = makeFarmer({ holding: 'crop' }); farmer.root.position.set(-0.05, 0, 0.15); farmer.root.rotation.y = 0.65; scene.add(farmer.root);
+  const sprite = makeSprite(0x245cd6); sprite.position.set(1.95, 0, -0.35); sprite.rotation.y = 0.45; scene.add(sprite);
+  const bubble = SPEC.bubble !== 'none' ? makeEmotionBubble(SPEC.bubble) : null;
+  if (bubble) { bubble.position.set(0.82, 2.15, 0.15); scene.add(bubble); }
+
+  const petals = [];
+  for (let i = 0; i < 8; i++) {
+    const pt = box(0.11, 0.04, 0.11, basic({ color: i % 2 ? 0xffb8e6 : 0xfff5c2 }), -2.5 + i * 0.75, 1.2 + (i % 3) * 0.6, -2 + (i % 4) * 1.1);
+    scene.add(pt); petals.push(pt);
+  }
+  addWeatherParticles();
+
+  updateScene = (t) => {
+    const ts = onStep(t);
+    animTalk(farmer, ts, 0);
+    sprite.position.y = Math.abs(Math.sin(ts * 7 + 1)) * 0.15;
+    sprite.rotation.y = 0.45 + Math.sin(ts * 3) * 0.25;
+    ch1.position.x = -2.35 + Math.sin(ts * 2) * 0.22; ch1.rotation.x = Math.sin(ts * 8) > 0.55 ? 0.35 : 0;
+    ch2.rotation.x = Math.cos(ts * 6) > 0.6 ? 0.32 : 0;
+    if (bubble) bubble.position.y = 2.15 + Math.sin(ts * 6) * 0.08;
+    petals.forEach((p, i) => { p.position.x += Math.sin(ts * 2 + i) * 0.008; p.position.y = 0.5 + ((2.6 - ts * 0.35 + i * 0.5) % 2.5); });
+    isoCam({ target: [lerp(-0.12, 0.20, t / 4.8), 0.55, lerp(0.30, -0.20, t / 4.8)], az: 38, pitch: 40, dist: 18.8 });
+  };
+} else if (PRESET === 'cabin') {
+  scene.background = new THREE.Color(0x000000);
+  scene.add(new THREE.HemisphereLight(0xffebc7, 0x52371e, 1.42));
+  const lamp = new THREE.PointLight(0xffcf87, 18, 18, 1.05); lamp.position.set(0.2, 4.4, 0.8); scene.add(lamp);
+
+  scene.add(box(6.4, 0.36, 5.8, lam({ map: T.plank }), 0, -0.18, 0));
+  scene.add(box(6.4, 2.55, 0.32, lam({ map: T.logWall }), 0, 1.275, -2.9));
+  scene.add(box(0.32, 2.55, 5.8, lam({ map: T.logWall }), -3.2, 1.275, 0));
+
+  const rug1 = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.9), lam({ map: T.rug })); rug1.rotation.x = -Math.PI / 2; rug1.position.set(-0.5, 0.02, -1.0); scene.add(rug1);
+  const rug2 = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.0), lam({ map: T.rug })); rug2.rotation.x = -Math.PI / 2; rug2.position.set(1.2, 0.02, 2.15); scene.add(rug2);
+
+  const bed = makePlaidBed(0x3ca6bf, 0x2a829c); bed.position.set(-2.25, 0, 1.05); bed.rotation.y = Math.PI / 2; scene.add(bed);
+  scene.add(box(0.72, 0.56, 0.62, lam({ map: T.woodBox }), -2.55, 0.28, -0.35));
+  scene.add(box(0.38, 0.10, 0.32, lam({ color: 0x387fe0 }), -2.55, 0.61, -0.35));
+  [[-2.15, 2.15], [-1.35, 2.45]].forEach(([px0, pz0]) => {
+    const pot = makeCropCross(T.flower, 0.62); pot.position.set(px0, 0.28, pz0); scene.add(pot);
+    scene.add(box(0.42, 0.34, 0.42, lam({ color: 0x9c5534 }), px0, 0.17, pz0));
+  });
+
+  const cMat = lam({ color: 0xd4b684 }), fMat = lam({ map: T.clockFace });
+  const clk = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.72, 0.56), [fMat, cMat, cMat, cMat, cMat, cMat]);
+  clk.position.set(-2.96, 1.65, -1.25); scene.add(clk);
+  scene.add(box(0.28, 0.22, 0.68, lam({ color: 0xcc382c }), -2.96, 2.04, -1.25));
+
+  const bs = makeBookshelf(1.65, 1.85, 0.58); bs.position.set(-0.25, 0.925, -2.42); scene.add(bs);
+  scene.add(box(1.42, 0.54, 0.90, lam({ map: T.woodBox }), 1.55, 0.27, -2.25));
+  const tvBody = lam({ color: 0x4d535c }), tvFront = basic({ map: T.tvScreen });
+  const tv = new THREE.Mesh(new THREE.BoxGeometry(1.20, 1.00, 0.80), [tvBody, tvBody, tvBody, tvBody, tvFront, tvBody]);
+  tv.position.set(1.55, 1.04, -2.25); scene.add(tv);
+
+  scene.add(box(0.76, 0.50, 0.56, lam({ map: T.woodBox }), -0.75, 0.25, -1.25));
+  scene.add(box(0.70, 0.46, 0.52, lam({ map: T.woodBox }), -0.15, 0.23, -0.95));
+  scene.add(box(0.68, 0.44, 0.50, lam({ map: T.woodBox }), -0.52, 0.72, -1.12));
+  const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.10, 10), lam({ map: T.plank })); tbl.position.set(1.45, 0.55, 0.85); scene.add(tbl);
+  scene.add(box(0.24, 0.52, 0.24, lam({ color: 0x6b4422 }), 1.45, 0.26, 0.85));
+  scene.add(box(0.14, 0.30, 0.14, lam({ color: 0xf2f0e6 }), 1.32, 0.74, 0.80));
+  scene.add(box(0.12, 0.34, 0.12, lam({ color: 0x3b8c42 }), 1.58, 0.76, 0.88));
+
+  const farmer = makeFarmer(); farmer.root.position.set(0.05, 0, 0.45); farmer.root.rotation.y = 0.65; scene.add(farmer.root);
+  const bubble = SPEC.bubble !== 'none' ? makeEmotionBubble(SPEC.bubble) : null;
+  if (bubble) { bubble.position.set(0.78, 1.98, 0.45); scene.add(bubble); }
+
+  updateScene = (t) => {
+    const ts = onStep(t);
+    animIdle(farmer, ts, 0);
+    if (bubble) bubble.position.y = 1.98 + Math.sin(ts * 5) * 0.07;
+    isoCam({ target: [-0.05, 0.72, -0.05], az: lerp(39, 44, t / 4.8), pitch: 38, dist: 19.2 });
+  };
+} else if (PRESET === 'town') {
+  const isNight = SPEC.weather === 'night', isRain = SPEC.weather === 'rain';
+  skyDome = makePS1Sky(isNight ? 'night' : isRain ? 'rain' : 'day');
+  scene.add(new THREE.HemisphereLight(isNight ? 0x7b94cf : isRain ? 0xc2d5e3 : 0xfff6dd, 0x6b5842, isNight ? 0.90 : 1.42));
+  const sun = new THREE.DirectionalLight(isNight ? 0x8ea8e6 : 0xffeec4, isNight ? 0.65 : 1.25); sun.position.set(-10, 15, 8); scene.add(sun);
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), lam({ map: T.dirt }));
+  ground.rotation.x = -Math.PI / 2; scene.add(ground);
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 22), lam({ map: T.cobble }));
+  road.rotation.x = -Math.PI / 2; road.position.set(-2.3, 0.02, 0.6); scene.add(road);
+
+  const makeCottage = (x, z, rotY = 0) => {
+    const cg = new THREE.Group(); cg.position.set(x, 0, z); cg.rotation.y = rotY;
+    cg.add(box(4.4, 2.7, 3.2, lam({ map: T.plaster }), 0, 1.35, 0));
+    const rf = new THREE.Mesh(new THREE.ConeGeometry(3.6, 1.65, 4), lam({ map: T.roofTile }));
+    rf.rotation.y = Math.PI / 4; rf.position.y = 3.5; cg.add(rf);
+    cg.add(box(1.05, 0.82, 0.12, lam({ color: isNight ? 0xffd26b : 0x3b4852 }), 0, 1.50, 1.62));
+    cg.add(box(0.30, 0.84, 0.14, lam({ color: 0x1e6b4a }), -0.68, 1.50, 1.63));
+    cg.add(box(0.30, 0.84, 0.14, lam({ color: 0x1e6b4a }), 0.68, 1.50, 1.63));
+    cg.add(box(1.12, 0.24, 0.30, lam({ color: 0x7d4b26 }), 0, 0.96, 1.72));
+    const fb = makeCropCross(T.flower, 0.55); fb.position.set(0, 1.05, 1.75); cg.add(fb);
+    return cg;
+  };
+  scene.add(makeCottage(-1.4, -4.5, 0.0), makeCottage(5.6, -1.9, -Math.PI / 2));
+  scene.add(makePostbox(1.55, -1.95), makeBarrel(0.35, -3.1), makeBarrel(1.18, -3.25));
+  for (let i = 0; i < 4; i++) scene.add(box(0.13, 0.62, 0.13, lam({ color: 0x8a5b32 }), -2.6 + i * 0.95, 0.31, -2.5));
+  scene.add(box(2.95, 0.09, 0.09, lam({ color: 0x9c6a3c }), -1.18, 0.48, -2.5));
+  const fp1 = makeCropCross(T.flower, 0.65); fp1.position.set(-1.6, 0.02, -2.15); scene.add(fp1);
+
+  const signTex = pxTex(64, 32, (g) => {
+    px(g, 0, 0, '#f5f2e8', 64, 32); px(g, 3, 3, '#d97a26', 58, 26);
+    px(g, 29, 5, '#fff9e8', 6, 2); px(g, 31, 3, '#fff9e8', 2, 6);
+    g.fillStyle = '#fff9e8'; g.font = 'bold 14px monospace'; g.textAlign = 'center'; g.fillText('CLINIC', 32, 23);
+  }, [1, 1], true);
+  const sGrp = new THREE.Group(); sGrp.position.set(2.35, 0, 0.55); sGrp.rotation.y = -0.22;
+  const sw = lam({ color: 0xf2eee2 }), sf = basic({ map: signTex });
+  const sb = new THREE.Mesh(new THREE.BoxGeometry(1.70, 0.88, 0.14), [sw, sw, sw, sw, sf, sw]);
+  sb.position.y = 0.76; sGrp.add(sb);
+  sGrp.add(box(0.13, 0.58, 0.13, lam({ color: 0xe6e0d4 }), -0.68, 0.29, 0), box(0.13, 0.58, 0.13, lam({ color: 0xe6e0d4 }), 0.68, 0.29, 0));
+  scene.add(sGrp);
+
+  scene.add(box(1.30, 0.40, 0.50, lam({ color: 0x8c5a32 }), 2.85, 0.20, -0.85));
+  scene.add(box(0.18, 2.25, 0.18, lam({ color: 0x5c6670 }), -0.75, 1.12, 2.35));
+  scene.add(box(0.36, 0.34, 0.36, basic({ color: isNight ? 0xffe485 : 0xcfe8f2 }), -0.75, 2.36, 2.35));
+  if (isNight) { const gl = new THREE.PointLight(0xffcb6b, 14, 10, 1.2); gl.position.set(-0.75, 2.3, 2.35); scene.add(gl); }
+
+  const farmer = makeFarmer(); farmer.root.position.set(-0.15, 0, 0.55); farmer.root.rotation.y = 2.65; scene.add(farmer.root);
+  const v1 = makeRichNPC({ hairCol: 0xd97a24, topCol: 0x4c9952, bottomCol: 0x355ca8, mood: 'happy' }); v1.root.position.set(-0.65, 0, -0.95); v1.root.rotation.y = 0.45; scene.add(v1.root);
+  const v2 = makeRichNPC({ hairCol: 0xd4a438, topCol: 0x8a4496, bottomCol: 0x4f355c, hairStyle: 'long', mood: 'calm' }); v2.root.position.set(1.15, 0, -0.25); v2.root.rotation.y = -0.35; scene.add(v2.root);
+  const bubble = SPEC.bubble !== 'none' ? makeEmotionBubble(SPEC.bubble) : null;
+  if (bubble) { bubble.position.set(0.08, 2.02, -0.95); scene.add(bubble); }
+  addWeatherParticles();
+
+  updateScene = (t) => {
+    const ts = onStep(t);
+    animIdle(farmer, ts, 0);
+    animTalk(v1, ts, 1.0);
+    animIdle(v2, ts, 2.0);
+    if (bubble) bubble.position.y = 2.02 + Math.sin(ts * 6) * 0.08;
+    isoCam({ target: [0.35, 0.65, -0.35], az: lerp(27, 33, t / 4.8), pitch: 38, dist: 18.8 });
+  };
+} else {
+  scene.background = new THREE.Color(0x000000);
+  scene.add(new THREE.HemisphereLight(0xffe9bd, 0x4f361e, 1.44));
+  const lamp = new THREE.PointLight(0xffcb78, 18, 18, 1.05); lamp.position.set(0, 4.5, 0); scene.add(lamp);
+
+  const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.35, 4.45, 0.45, 16), lam({ map: T.plank })); fl.position.y = -0.225; scene.add(fl);
+  const rr = new THREE.Mesh(new THREE.CircleGeometry(2.55, 24), lam({ map: T.roundRug })); rr.rotation.x = -Math.PI / 2; rr.position.set(-0.25, 0.02, 0.35); scene.add(rr);
+  const wallCyl = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.30, 4.30, 2.55, 16, 1, true, Math.PI * 0.72, Math.PI * 1.18),
+    lam({ map: T.logWall, side: THREE.BackSide })
+  );
+  wallCyl.position.y = 1.275; scene.add(wallCyl);
+  for (let i = 0; i < 12; i++) {
+    const a = Math.PI * 0.72 + ((i + 0.5) / 12) * Math.PI * 1.18;
+    const seg = box(1.38, 0.16, 0.34, lam({ color: 0x7a4e28 }), Math.sin(a) * 4.38, 2.58, Math.cos(a) * 4.38);
+    seg.rotation.y = a; scene.add(seg);
+  }
+
+  scene.add(box(2.05, 0.54, 1.02, lam({ color: 0x7c8a3a }), -0.85, 0.27, 0.75));
+  scene.add(box(1.45, 0.08, 0.64, lam({ map: T.plaid(0x4f7d3a, 0x9eb852) }), -0.85, 0.56, 0.75));
+  for (let i = -1; i <= 1; i++) {
+    scene.add(box(0.40, 0.42, 0.40, lam({ color: 0x8c7032 }), -0.85 + i * 0.62, 0.21, -0.02));
+    scene.add(box(0.40, 0.42, 0.40, lam({ color: 0x8c7032 }), -0.85 + i * 0.62, 0.21, 1.52));
+  }
+
+  const quilts = [[0xd9682b, 0xf2a644], [0x4c9e38, 0x85cf5b], [0xd9a82b, 0xf2d25c], [0x8c5c3b, 0xba885e], [0x6d8c32, 0xa8c254]];
+  quilts.forEach(([c1, c2], i) => {
+    const a = -0.18 + i * 0.44;
+    const b = makePlaidBed(c1, c2); b.scale.setScalar(0.80);
+    b.position.set(Math.sin(a) * 2.75 + 0.35, 0, -Math.cos(a) * 2.55 + 0.15);
+    b.rotation.y = -a; scene.add(b);
+  });
+
+  const kit = makeElfKitchen(); kit.position.set(-2.45, 0, -1.75); kit.rotation.y = 0.65; scene.add(kit);
+  const bs = makeBookshelf(1.25, 1.68, 0.54); bs.position.set(-0.55, 0.84, -3.25); bs.rotation.y = 0.15; scene.add(bs);
+  const pot = makeCropCross(T.sprout, 0.68); pot.position.set(2.35, 0.24, 1.95); scene.add(pot);
+  scene.add(box(0.40, 0.32, 0.40, lam({ color: 0x8c4e2d }), 2.35, 0.16, 1.95));
+
+  const farmer = makeFarmer(); farmer.root.position.set(0.25, 0, -0.15); farmer.root.rotation.y = 0.55; scene.add(farmer.root);
+  const sCols = [0xd92c2c, 0xe87b24, 0xe8c824, 0x36a83a, 0x265cd9, 0x8e32c8];
+  const sPos = [[-2.05, -0.55], [-2.35, 0.95], [-0.95, 0.15], [1.05, 1.65], [-1.65, 2.05], [1.55, 0.25]];
+  const sprites = sCols.map((c, i) => {
+    const s = makeSprite(c); s.position.set(sPos[i][0], 0, sPos[i][1]);
+    s.rotation.y = 0.35 + (i % 3 - 1) * 0.35; scene.add(s); return s;
+  });
+  const bubble = SPEC.bubble !== 'none' ? makeEmotionBubble(SPEC.bubble) : null;
+  if (bubble) { bubble.position.set(0.95, 1.98, -0.15); scene.add(bubble); }
+
+  updateScene = (t) => {
+    const ts = onStep(t);
+    sprites.forEach((s, i) => { s.position.y = Math.abs(Math.sin(ts * 6 + i * 1.1)) * 0.14; s.rotation.y = 0.35 + Math.sin(ts * 3 + i) * 0.3; });
+    animIdle(farmer, ts, 0);
+    if (bubble) bubble.position.y = 1.98 + Math.sin(ts * 6) * 0.07;
+    isoCam({ target: [0.0, 0.65, 0.1], az: lerp(24, 31, t / 4.8), pitch: 39, dist: 19.8 });
+  };
+}
+
+function renderAt(t) {
+  updateScene(t);
+  if (skyDome && skyDome.skyTex) {
+    skyDome.skyTex.offset.x = (onStep(t, 12) * 0.008) % 1;
+  }
+  if (rainDrops) {
+    const ts = onStep(t, 15);
+    rainDrops.children.forEach((d) => {
+      d.position.y = ((d.userData.y0 - ts * 9.5) % 6 + 6) % 6;
+    });
+  }
+  renderer.render(scene, camera);
+  updateTransition(t, 4.8);
+
+  const lines = SPEC.lines || ['...'];
+  const seg = 4.8 / lines.length;
+  const idx = Math.min(lines.length - 1, Math.floor(t / seg));
+  const localT = t - idx * seg;
+  const full = lines[idx];
+  const chars = Math.min(full.length, Math.floor(localT * 36) + 4);
+  dlgTxtEl.textContent = full.slice(0, chars);
+  dlgArrEl.style.opacity = (Math.floor(t * 4) % 2 === 0 && chars >= full.length) ? '1' : '0';
+}
+
+window.addEventListener('hf-seek', (e) => renderAt(e.detail.time));
+renderAt(window.__hfThreeTime || 0);
+window.__built = true;
+</script>
+</div>
+</body></html>

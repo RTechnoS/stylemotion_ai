@@ -1,15 +1,14 @@
 {
-  "name": "claude-animation-skills",
+  "name": "stylemotion_ai",
   "owner": {
-    "name": "Artem Novitckii",
-    "url": "https://novitckii.com"
+    "name": "stylemotion_ai"
   },
-  "description": "Artem Novitckii's animation skills for Claude Code.",
+  "description": "stylemotion_ai — procedural 2D & 3D animation skills for vertical reels and short-form storytelling.",
   "plugins": [
     {
-      "name": "animation-skills",
+      "name": "stylemotion_ai",
       "source": "./",
-      "description": "Sixteen skills that make animations for reels with no footage: a PS2-era game scene, a Sims-style life-sim, a Roblox-style blocky world, an Anthropic-style horizon film, a Vox-style paper collage, low-poly 3D, a Minecraft-style voxel build, a 3D cartoon explainer, Kurzgesagt-style flat space, Dan Koe-style line art, a stick-figure explainer, minimal steps, a 3D map route, a 3D exploded view and a line graph."
+      "description": "Nineteen procedural animation skills for 9:16 vertical reels with no stock footage: 1999 PS1 isometric farm (harvest-ps1), cuboid mirror-world (boxtale), cel-shaded ink storybook (toon-ink), PS2 chase (ps2), 2004 life-sim (sims), blocky story (roblox), locked-horizon film (anthropic), paper collage (vox), PS1 low-poly (low-poly), voxel build (minecraft), 3D cartoon explainers (zach-3d-films, zach-d-films), flat-vector space (kurzgesagt), black-and-white line art (dan-koe, minimalistic-graphics), stick-figure explainer (stick-figure), 3D map route (map-route), 3D teardown (breakdown), and animated line graph (graph)."
     }
   ]
 }
