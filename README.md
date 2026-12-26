@@ -13,7 +13,7 @@ Procedural AI animation style skills for vertical **9:16** reels and short-form 
 | Skill | Visual Style & Identity | Example Prompt |
 |---|---|---|
 | `/harvest-ps1` | 1999 PS1 isometric cozy farm & village diorama with 15-bit Bayer dithering, smooth Gouraud clay-chibi characters, dithered outdoor skies, stepped iris wipes, and parchment RPG HUD | `morning harvest on the farm, then a sunset ride` |
-| `/boxtale` | Sharp cuboid Roblox × Minecraft hybrid storytelling with bright Minecraft sky, reflective dark glass mirror-world, refined multi-expression characters, and bold pixel captions | `in this city, the ground is glass` |
+| `/boxtale` | Stylized bevel (`RoundedBoxGeometry`) or sharp cuboid 3D story & multi-part series engine with genre-aware floors (`cathedral`, `village`, `ruins`, optional mirror-world), `handSocketL/R`, 19 faces, aimed creature VFX, safe-zone lower-third captions, IG/TikTok endcards, and stereo spatial audio | `in this city, the ground is glass` |
 | `/toon-ink` | 3-band cel-shaded 3D storybook cartoon with plum ink outlines, 12 fps stepped character motion, warm paper grain, and 4-layer living worlds | `lantern night at the royal gate` |
 
 ### Core Styles
@@ -61,6 +61,8 @@ Every quick skill follows a fast, deterministic local pipeline powered by `kit/a
    - `"sfx": "auto"` (or custom `[{ "t": 1.2, "kind": "pop", "vol": 0.7 }]` with `pop`, `blip`, `whoosh`, `iris`, `thud`, `step`, `chime`, `ding`, `splash`)
    - `"ambient": "farm" | "night" | "rain" | "hearth" | "city"` (`"ambient_vol": 0.18`)
    - `"voice": "narration.wav"` / `"audio": "bgm.mp3"` (with optional `"sync_audio": true` to match video duration to voiceover)
+   - **Stereo Spatial Cinema Audio (`kit/spatial_audio.py`)**: Set `"audio_engine": "spatial"` with `"reverb": "cathedral" | "wood_cabin" | "ruins" | "outdoor"`, VO sidechain ducking, `"silence_windows"`, `"whisper_echo_windows"`, `"felt_piano_windows"`, and `"audio_dir"` for automatic ElevenLabs slot overrides.
+   - **Multi-Part Series Sharing**: Set `"shared_modules": ["../shared-cast.js", "../shared-worlds.js"]` so Part 1–N share one identical Character & World Bible.
 2. **Pre-Flight Guard & Keyframe Snapshots (`--snap`):** Every build automatically runs a ~1–2s Playwright pre-flight check (`kit/preflight.mjs`) to catch JS/WebGL errors and blank frames immediately before rendering (`--no-check` to skip). Inspect still frames in seconds with `python3 skills/<name>/build.py spec.json --snap 0.8,2.0,3.2,4.3`.
 3. **Fast Motion Draft (`--draft`):** Run `python3 skills/<name>/build.py spec.json --draft` to render a `12 fps` draft MP4 (`<name>.draft.mp4`, with mixed audio) for rapid motion, timing, and transition review.
 4. **Full Render (`1080×1920`, `30 fps`):** Generates a finished vertical `.mp4` (with mixed AAC audio when configured) plus a `.sheet.jpg` contact sheet with the Instagram Reels safe area (`top=220..bottom=1500, side=100`) marked for instant QA.
@@ -73,8 +75,8 @@ Every quick skill follows a fast, deterministic local pipeline powered by `kit/a
 stylemotion_ai/
 ├── .claude-plugin/          # Plugin & marketplace manifests (stylemotion_ai)
 ├── docs/                    # Looping style preview GIFs
-├── kit/                     # Shared builder (anim.py), procedural SFX (sfx.py),
-│                            # pre-flight guard (preflight.mjs), post-FX (post.js), fonts & setup
+├── kit/                     # Shared builder (anim.py), procedural SFX (sfx.py), spatial audio
+│                            # (spatial_audio.py), pre-flight guard (preflight.mjs), post-FX & setup
 ├── install.sh               # Skill linker + one-time environment bootstrap
 └── skills/
     └── <style-name>/

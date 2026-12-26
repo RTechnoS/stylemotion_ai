@@ -57,14 +57,20 @@ try {
   await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: 'networkidle', timeout: 25000 });
   await page.waitForTimeout(180);
 
-  // Probe early, middle, and late timestamps via HyperFrames hf-seek event
+  // Probe early, middle, and late timestamps via HyperFrames hf-seek event (+ check camera occlusion at EVERY probe!)
   const probes = [Math.min(0.2, dur * 0.1), dur * 0.5, Math.max(0, dur - 0.2)];
+  const occlusions = [];
   for (const t of probes) {
-    await page.evaluate((time) => {
+    const occ = await page.evaluate((time) => {
       window.__hfThreeTime = time;
       window.dispatchEvent(new CustomEvent('hf-seek', { detail: { time } }));
+      if (typeof window.__checkCameraOcclusion === 'function') {
+        try { return window.__checkCameraOcclusion(); } catch { return null; }
+      }
+      return null;
     }, t);
-    await page.waitForTimeout(40);
+    if (occ) occlusions.push(`t=${t.toFixed(2)}s (${occ})`);
+    await page.waitForTimeout(30);
   }
 
   // Seek back to mid-frame and sample canvas synchronously BEFORE WebGL buffer swap!
@@ -98,6 +104,9 @@ try {
   }
   if (info.blank) {
     console.warn('preflight warning: mid-frame canvas appears completely black (check lighting/camera/errors)');
+  }
+  if (occlusions.length > 0) {
+    console.warn(`preflight warning: camera sightline occluded at ${occlusions.join(', ')}`);
   }
 } finally {
   if (browser) await browser.close();

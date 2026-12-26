@@ -6,9 +6,11 @@ Used automatically by kit/anim.py when a spec includes `sfx`, `ambient`, `audio`
 or when a template exports `window.__sfxEvents`.
 """
 import math
+import os
 import random
 import struct
 import subprocess
+import uuid
 import wave
 from pathlib import Path
 
@@ -266,8 +268,8 @@ def mux_audio(video_path, dur, work_dir, sfx_events=None, ambient='none', ambien
         return False
 
     video_path = Path(video_path)
-    tmp_out = video_path.with_name(video_path.stem + '._mux.mp4')
-    bed_wav = Path(work_dir) / '_sfx_bed.wav'
+    tmp_out = video_path.with_name(f'{video_path.stem}._mux_{os.getpid()}_{uuid.uuid4().hex[:6]}.mp4')
+    bed_wav = Path(work_dir) / f'_sfx_bed_{os.getpid()}_{uuid.uuid4().hex[:6]}.wav'
 
     if has_proc:
         # Duck ambient slightly if voiceover is active
@@ -299,6 +301,13 @@ def mux_audio(video_path, dur, work_dir, sfx_events=None, ambient='none', ambien
             '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', str(tmp_out)
         ]
 
-    subprocess.run(cmd, check=True)
-    tmp_out.replace(video_path)
+    try:
+        subprocess.run(cmd, check=True)
+        if not tmp_out.exists() or tmp_out.stat().st_size == 0:
+            raise RuntimeError(f'ffmpeg audio mux produced missing or empty output: {tmp_out}')
+        tmp_out.replace(video_path)
+    except Exception:
+        if tmp_out.exists():
+            tmp_out.unlink(missing_ok=True)
+        raise
     return True

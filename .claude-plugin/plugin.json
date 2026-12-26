@@ -1,7 +1,7 @@
 {
   "name": "stylemotion_ai",
-  "version": "2.0.0",
-  "description": "Nineteen procedural animation style skills for vertical 9:16 reels with zero footage: harvest-ps1, boxtale, toon-ink, ps2, sims, roblox, anthropic, vox, low-poly, minecraft, zach-3d-films, zach-d-films, kurzgesagt, dan-koe, stick-figure, minimalistic-graphics, map-route, breakdown, and graph. Rendered locally with HyperFrames, three.js, GSAP, and Playwright.",
+  "version": "2.1.0",
+  "description": "Nineteen procedural animation style skills for vertical 9:16 reels and multi-part short-story series with zero footage: harvest-ps1, boxtale (v3 stylized bevel, multi-part shared modules & stereo spatial audio), toon-ink, ps2, sims, roblox, anthropic, vox, low-poly, minecraft, zach-3d-films, zach-d-films, kurzgesagt, dan-koe, stick-figure, minimalistic-graphics, map-route, breakdown, and graph. Rendered locally with HyperFrames, three.js, GSAP, and Playwright.",
   "author": {
     "name": "stylemotion_ai"
   },

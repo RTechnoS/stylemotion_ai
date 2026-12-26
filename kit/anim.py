@@ -25,6 +25,7 @@ KIT = Path(__file__).resolve().parent
 if str(KIT) not in sys.path:
     sys.path.insert(0, str(KIT))
 import sfx as sfx_mod  # noqa: E402
+import spatial_audio as spatial_mod  # noqa: E402
 
 HYPERFRAMES_VER = '0.8.34'
 HYPERFRAMES = f'hyperframes@{HYPERFRAMES_VER}'
@@ -33,8 +34,9 @@ DRAFT_FPS = 12
 SAFE_TOP, SAFE_BOTTOM, SAFE_SIDE = 220, 1500, 100      # Instagram covers the top ~220 px and bottom ~420 px
 
 RESERVED_SPEC_KEYS = {
-    'out', 'hold', 'template',
+    'out', 'hold', 'template', 'shared_modules',
     'sfx', 'ambient', 'ambient_vol', 'audio', 'voice', 'voice_vol', 'sync_audio',
+    'audio_engine', 'reverb', 'audio_dir', 'silence_windows', 'whisper_echo_windows', 'felt_piano_windows',
 }
 
 THREE_ADDONS = [
@@ -106,8 +108,8 @@ def load_spec(path, defaults):
     return spec
 
 
-def prepare(template, spec, dur, work, three=False):
-    """Writes the render folder incrementally: index.html with spec filled in, fonts, GSAP, post.js & three.js."""
+def prepare(template, spec, dur, work, three=False, spec_dir=None):
+    """Writes the render folder incrementally: index.html with spec filled in, fonts, GSAP, post.js, shared_modules & three.js."""
     work.mkdir(parents=True, exist_ok=True)
     snap_dir = work / 'snapshots'
     if snap_dir.exists():
@@ -127,6 +129,17 @@ def prepare(template, spec, dur, work, three=False):
     link(KIT / 'vendor' / 'gsap.min.js', work / 'vendor' / 'gsap.min.js')
     link(KIT / 'grade.js', work / 'vendor' / 'grade.js')
     link(KIT / 'post.js', work / 'vendor' / 'post.js')
+    # Link multi-part shared modules (Character & World Bible JS files) into work/shared/
+    shared_list = spec.get('shared_modules') or []
+    if isinstance(shared_list, list) and shared_list:
+        base_dir = Path(spec_dir) if spec_dir else Path(template).parent
+        for mod in shared_list:
+            mp = Path(mod)
+            if not mp.is_absolute():
+                mp = (base_dir / mp).resolve()
+            if not mp.exists():
+                sys.exit(f'spec: shared_modules file not found: {mod} (resolved: {mp})')
+            link(mp, work / 'shared' / mp.name)
     if three:
         t = KIT / 'node_modules' / 'three'
         link(t / 'build' / 'three.module.js', work / 'vendor' / 'three' / 'three.module.js')
@@ -284,7 +297,7 @@ def build(template, defaults, duration=lambda spec: 4.0, three=False, check=None
         template = (spec_path.parent / spec['template']).resolve()
     work = spec_path.parent / '.work' / out.stem
 
-    prepare(template, spec, dur, work, three)
+    prepare(template, spec, dur, work, three, spec_dir=spec_path.parent)
     tpl_sfx = [] if no_check else preflight(work, dur)
 
     if snap:
@@ -304,8 +317,31 @@ def build(template, defaults, duration=lambda spec: 4.0, three=False, check=None
     ambient_vol = float(spec.get('ambient_vol', 0.18))
     voice_vol = float(spec.get('voice_vol', 1.0))
 
-    if sfx_mod.mux_audio(out, dur, work, sfx_events=sfx_events, ambient=ambient,
-                         ambient_vol=ambient_vol, voice_path=voice_path, voice_vol=voice_vol):
+    use_spatial = (
+        spec.get('audio_engine') == 'spatial'
+        or any(spec.get(k) for k in ('reverb', 'audio_dir', 'silence_windows', 'whisper_echo_windows', 'felt_piano_windows'))
+    )
+    if use_spatial:
+        audio_dir = spec.get('audio_dir')
+        if audio_dir:
+            ad = Path(audio_dir)
+            if not ad.is_absolute():
+                ad = (spec_path.parent / ad).resolve()
+            audio_dir = str(ad)
+        reverb = str(spec.get('reverb', 'cathedral') or 'none')
+        if spatial_mod.mux_spatial_audio(
+            out, dur, work,
+            sfx_events=sfx_events, ambient=ambient, ambient_vol=ambient_vol,
+            voice_path=voice_path, voice_vol=voice_vol,
+            reverb=reverb, audio_dir=audio_dir,
+            silence_windows=spec.get('silence_windows'),
+            whisper_echo_windows=spec.get('whisper_echo_windows'),
+            felt_piano_windows=spec.get('felt_piano_windows'),
+        ):
+            print(f'audio (spatial stereo): mixed ({len(sfx_events)} sfx, ambient={ambient}, reverb={reverb}'
+                  + (f', voice={voice_path.name}' if voice_path else '') + ')')
+    elif sfx_mod.mux_audio(out, dur, work, sfx_events=sfx_events, ambient=ambient,
+                           ambient_vol=ambient_vol, voice_path=voice_path, voice_vol=voice_vol):
         print(f'audio: mixed ({len(sfx_events)} sfx, ambient={ambient}'
               + (f', voice={voice_path.name}' if voice_path else '') + ')')
 
